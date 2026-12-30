@@ -50,10 +50,17 @@ impl BroadPhaseBvh {
             super::run_bvh_optimize(&mut self.tree, &mut self.workspace);
         }
 
-        // Removals must be handled first, in case another collider in
-        // `modified_colliders` shares the same index.
+        // Collect old pairs before adding any new ones: a collider reusing the same
+        // index would replace the previous generation's adjacency list.
+        self.stale_pairs.clear();
         for handle in removed_colliders {
             self.tree.remove(handle.into_raw_parts().0);
+            if let Some(others) = self.pair_adjacency.remove(handle.0, Vec::new()) {
+                // The narrow phase handles removals itself, so don't emit a delete event.
+                for other in others {
+                    self.stale_pairs.push((*handle, other, false));
+                }
+            }
         }
 
         let first_pass = self.tree.is_empty();
@@ -448,19 +455,6 @@ impl BroadPhaseBvh {
         // updated by the sequential pair collector: a map write the parallel collector
         // cannot do, and part of the serialized broad-phase state. One scan for every
         // build is both simpler and what the parallel build already did.)
-        self.stale_pairs.clear();
-
-        // Pairs involving a removed collider are always dropped (without emitting an
-        // event, matching the behavior of the narrow-phase which handles removed
-        // colliders on its own).
-        for handle in removed_colliders {
-            if let Some(mut others) = self.pair_adjacency.remove(handle.0, Vec::new()) {
-                for other in others.drain(..) {
-                    self.stale_pairs.push((*handle, other, false));
-                }
-            }
-        }
-
         // Adjacency scan: pure read-only lookups, stale candidates flattened in `updated_colliders`
         // order (deterministic). No map probe: adjacency membership implies map membership, and the
         // sequential application tolerates duplicates via `pairs.remove`. No timestamp fast-path —

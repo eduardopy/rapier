@@ -272,8 +272,29 @@ mod test {
     use crate::prelude::{
         CCDSolver, ColliderBuilder, ColliderSet, DefaultBroadPhase, ImpulseJointSet,
         IntegrationParameters, IslandManager, MultibodyJointSet, NarrowPhase, PhysicsPipeline,
-        RigidBodyBuilder, RigidBodySet, SoftBodySet,
+        PhysicsWorld, RigidBodyBuilder, RigidBodySet, SoftBodySet,
     };
+
+    #[test]
+    fn replacing_a_collider_before_stepping_drops_its_old_pairs() {
+        let mut world = PhysicsWorld::new();
+        let sensor = world
+            .colliders
+            .insert(ColliderBuilder::ball(1.0).sensor(true));
+        let (body, old) = world.insert(RigidBodyBuilder::dynamic(), ColliderBuilder::ball(0.5));
+        world.step();
+        assert_eq!(world.broad_phase.pairs.len(), 1);
+
+        world.remove_body(body);
+        let (_, new) = world.insert(RigidBodyBuilder::dynamic(), ColliderBuilder::ball(0.5));
+        assert_eq!(old.into_raw_parts().0, new.into_raw_parts().0);
+        world.step();
+
+        let broad_phase = &world.broad_phase;
+        assert_eq!(broad_phase.pairs.len(), 1);
+        assert_eq!(broad_phase.pair_adjacency.get(sensor.0).unwrap(), &[new]);
+        assert_eq!(broad_phase.pair_adjacency.get(new.0).unwrap(), &[sensor]);
+    }
 
     /// With the adaptive change-detection margin enabled, collisions must still be
     /// detected and resolved like with the fixed margin (the margin only affects how
